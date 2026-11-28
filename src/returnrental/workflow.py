@@ -9,7 +9,7 @@ from .renter_events.service import return_for_decision, return_revision_chain, r
 from .accessory_signals.service import return_learn_geometry, return_signal_row, return_support_check, return_perturbation_paths, return_feature_quality, return_summarize_feature_flags
 from .shortage_isotonic.service import return_fit, return_paired, return_local_sensitivity, return_measurement_uncertainty, return_grouped_fit_effects, return_attribution_breakdown, return_scored_revisions, return_low_high_accounts
 from .return_audit.service import return_calibrate, return_evaluate, return_benchmark, return_audit_residuals, return_reliability_points, return_choose_operating_threshold
-from .yard_mix.service import return_watch, return_conditional_population, return_isolate_mix, return_paired_historical_reasons, return_observable_shift_alerts
+from .yard_mix.service import return_watch, return_conditional_population, return_isolate_mix, return_paired_historical_reasons, return_observable_shift_alerts, return_area_gates, return_gate_verdict_map, return_drift_gate_actions
 from .recount_dispatch.service import return_build_plan, return_judge, return_affected, return_reserve_sensitivity, return_availability_impact
 from .return_evidence.service import return_fingerprint
 
@@ -40,6 +40,10 @@ class Session:
         baseline = return_benchmark([row.target for row in return_training if not row.censored],return_CLASSIFICATION)
         self.validation = return_evaluate(return_paired(self.model,audit_rows),self.calibration,baseline,return_CLASSIFICATION)
         self.shift = return_watch(return_training,tuple(self.live_signals.values()),self.geometry)
+        # 分区各算漂移：全仓混合会盖住小分区，闸门决定各分区还能否自动排班。
+        self.area_gates = return_area_gates(return_training,tuple(self.live_signals.values()),self.shift)
+        self.gate_actions = {area: action for area, action in return_drift_gate_actions(self.area_gates).items()
+                             if action is not None}
         self.candidates = tuple(return_judge(ticket,self.live_signals[ticket.reference],self.calibration,
                                       return_support_check(self.live_signals[ticket.reference],self.geometry,
                                                     {row.area for row in return_training}),self.model)
@@ -52,7 +56,8 @@ class Session:
                             'rejected':len(self.source.rejected),'digest':self.source.digest},
                 'replay':return_embargo_audit(self.replay),'validation':self.validation.public(),
                 'model':self.model.describe(),'calibration':self.calibration.public(),
-                'geometry':self.geometry.inspect(),'shift':self.shift.public(),'as_of':self.clock.scored.isoformat()}
+                'geometry':self.geometry.inspect(),'shift':self.shift.public(),
+                'area_gates':[gate.public() for gate in self.area_gates],'as_of':self.clock.scored.isoformat()}
 
     def diagnostics(self):
         incoming = tuple(self.live_signals.values())
@@ -70,19 +75,24 @@ class Session:
                 'audited_records':return_scored_revisions(self.model,self.audit),
                 'conditional_drift':return_conditional_population(self.shift,self.training,incoming),
                 'composition':return_isolate_mix(self.training,incoming),
+                'area_gates':[gate.public() for gate in self.area_gates],
+                'gate_actions':dict(self.gate_actions),
                 'capacity_sensitivity':return_reserve_sensitivity(self.candidates,return_BASE_CAPACITY,()),
                 'area_impact':return_availability_impact(self.candidates,return_BASE_CAPACITY)}
 
     def preview(self, capacity=return_BASE_CAPACITY, unavailable=()):
         scenario = {'capacity':capacity,'unavailable':sorted(set(unavailable))}
-        plan = return_build_plan(self.candidates,capacity,scenario['unavailable'])
-        key = return_fingerprint({'source':self.data_key,'scenario':scenario})
+        # 闸门裁决绑定进指纹：上游数据更新导致分区改判时，旧试算指纹随之失效，签发前必须重算。
+        gate_key = {area: verdict for area, verdict in return_gate_verdict_map(self.area_gates).items()}
+        plan = return_build_plan(self.candidates,capacity,scenario['unavailable'],self.gate_actions.items())
+        key = return_fingerprint({'source':self.data_key,'scenario':scenario,'area_gates':gate_key})
         return key, plan, scenario
 
     def document(self, capacity=return_BASE_CAPACITY, unavailable=()):
         key,plan,scenario = self.preview(capacity,unavailable)
         return {'scenario':scenario,'fingerprint':key,'summary':plan.summary(),
-                'queue':[return_item.public() for return_item in plan.queue], 'evidence':self.evidence()}
+                'queue':[return_item.public() for return_item in plan.queue], 'evidence':self.evidence(),
+                'area_gates':[gate.public() for gate in self.area_gates]}
 
     def explain(self, reference):
         source = self.by_reference[reference]

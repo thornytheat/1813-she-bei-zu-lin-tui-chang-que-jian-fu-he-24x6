@@ -1,5 +1,5 @@
 from collections import Counter
-from .contracts import return_ShiftReport
+from .contracts import return_ShiftReport, return_AreaGate, return_GATE_PSI_LIMIT, return_GATE_PSI_STRONG, return_GATE_MIN_PAIR, return_GATE_MIN_BREACHES, return_GATE_AUTO, return_GATE_NO_COMPARABLE, return_GATE_DRIFT
 from .buckets import return_column_shift, return_fit_breaks, return_hist_counts, return_psi
 from ..accessory_signals.service import return_FEATURE_NAMES, return_support_check
 from ..profile import return_AREA_NAMES
@@ -99,3 +99,64 @@ def return_observable_shift_alerts(present, reference, geometry):
     return_changes = return_watch(return_training,current,geometry)
     return [{'area':area,'alerts':return_window_feedback(area,return_training,current)} for area in return_AREA_NAMES
             if any(return_part['area']==area and return_part['current']>=3 for return_part in return_changes.areas)]
+
+
+def return_area_gates(reference, present, report=None, psi_limit=return_GATE_PSI_LIMIT,
+                      strong_limit=return_GATE_PSI_STRONG, min_pair=return_GATE_MIN_PAIR,
+                      min_breaches=return_GATE_MIN_BREACHES):
+    # 全仓样本混合后会盖住小分区，因此漂移证据按各分区单独计算，再决定该分区能否自动排班。
+    reference = tuple(reference)
+    present = tuple(present)
+    if min_pair < 1 or min_breaches < 1 or psi_limit <= 0 or strong_limit < psi_limit:
+        raise ValueError('漂移证据门槛取值非法')
+    global_by_column = ({shift.column: shift.divergence for shift in report.features}
+                        if report is not None else None)
+    gates = []
+    for area in return_AREA_NAMES:
+        previous = tuple(row for row in reference if row.area == area)
+        current = tuple(row for row in present if row.area == area)
+        n_ref, n_now = len(previous), len(current)
+        if not previous or not current:
+            gates.append(return_AreaGate(area, return_GATE_NO_COMPARABLE, n_ref, n_now, False, (),
+                                  '缺少可比历史：参考窗或当前窗无该分区样本'))
+            continue
+        if min(n_ref, n_now) < min_pair:
+            # 单子少时 PSI 容易虚高，证据不足不允许据漂移停班，转人工兜底。
+            gates.append(return_AreaGate(area, return_GATE_NO_COMPARABLE, n_ref, n_now, False, (),
+                                  f'可比样本不足：两侧最少 {min(n_ref, n_now)} 笔，低于证据门槛 {min_pair}'))
+            continue
+        breaches = []
+        for column, name in enumerate(return_FEATURE_NAMES):
+            conditional = return_column_shift(name, [row.number[column] for row in previous],
+                                              [row.number[column] for row in current]).divergence
+            global_psi = (global_by_column[name] if global_by_column is not None
+                          else return_column_shift(name, [row.number[column] for row in reference],
+                                                   [row.number[column] for row in present]).divergence)
+            excess = conditional - global_psi
+            # 条件 PSI 只在该分区内部计算：仅由分区占比变化造成的全仓漂移，区内条件 PSI 趋近 0，不会越线。
+            # 因此是否停班只看区内条件 PSI 是否越线；excess 仅作“超出全仓多少”的诊断证据保留。
+            if conditional >= psi_limit:
+                breaches.append({'feature': name, 'conditional_psi': round(conditional, 6),
+                                 'global_psi': round(global_psi, 6), 'excess': round(excess, 6),
+                                 'strong': conditional >= strong_limit})
+        breaches.sort(key=lambda item: (-item['conditional_psi'], item['feature']))
+        confirmed = len(breaches) >= min_breaches or any(item['strong'] for item in breaches)
+        if confirmed:
+            verdict, reason = return_GATE_DRIFT, f'区内条件漂移证实：{len(breaches)} 列越线'
+        else:
+            verdict, reason = return_GATE_AUTO, '区内证据平稳，保留自动排班'
+        gates.append(return_AreaGate(area, verdict, n_ref, n_now, True, tuple(breaches), reason))
+    return tuple(gates)
+
+
+def return_gate_verdict_map(gates):
+    return {gate.area: gate.verdict for gate in gates}
+
+
+def return_drift_gate_actions(gates):
+    # 缺可比历史 -> 人工复核（不占班组分钟）；证实漂移 -> 暂停该区自动排班（同样不占分钟）。
+    # 返回的是排班器认识的处置原因码，None 表示该分区维持自动排班。
+    return {gate.area: ('AREA_NO_COMPARABLE' if gate.verdict == return_GATE_NO_COMPARABLE
+                        else 'AREA_DRIFT_HOLD' if gate.verdict == return_GATE_DRIFT else None)
+            for gate in gates}
+

@@ -4,7 +4,9 @@ const $ = id => document.getElementById(id);
 const statusLabels = {scheduled:'已排入',manual:'人工复核',waiting:'等待容量',monitor:'持续观测',held:'分区暂停'};
 const reasonLabels = {AREA_UNAVAILABLE:'分区暂停',CAPACITY_SHORTFALL:'容量不足',BELOW_ACTION_THRESHOLD:'低于处置阈值',
   CAPACITY_RESERVED:'已预留容量',OUTSIDE_READING_ENVELOPE:'读数超出适用范围',AREA_WITHOUT_HISTORY:'分区缺少历史',
-  OUTSIDE_TRAINING_SUPPORT:'超出训练支持',CALIBRATION_REVIEW:'校准样本不足'};
+  OUTSIDE_TRAINING_SUPPORT:'超出训练支持',CALIBRATION_REVIEW:'校准样本不足',
+  AREA_DRIFT_HOLD:'区内漂移暂停自动排班',AREA_NO_COMPARABLE:'缺可比历史转人工'};
+const gateVerdictLabels = {AUTO_SCHEDULE:'照常自动排班',MANUAL_NO_HISTORY:'转人工·不占班组分钟',HOLD_DRIFT:'暂停自动排班·不占班组分钟'};
 const numbers = new Intl.NumberFormat('zh-CN',{maximumFractionDigits:2});
 let catalog, active, selected = '', revision = 0, serial = 0, operatorKey = '', ready = false;
 
@@ -60,6 +62,18 @@ function renderModel() {
     table(['分区','留出','误差'],validation.strata.map(item=>[item.area,item.n,formatted(item.loss)])),
     table(['漂移特征','PSI','待办'],shift.features.slice(0,4).map(item=>[item.feature,formatted(item.psi),item.live_count])));
 }
+function renderGates() {
+  const gates = active.area_gates || [];
+  const rows = gates.map(gate=>{
+    const evidence = gate.sufficient_evidence
+      ? (gate.breaches.length ? `${gate.breaches.length} 列越线` : '区内平稳')
+      : '证据不足';
+    return [gate.area, gateVerdictLabels[gate.verdict] || gate.verdict,
+      `${gate.reference_count} / ${gate.present_count}`, evidence, gate.reason];
+  });
+  $('gate-contents').replaceChildren(
+    table(['分区','裁决','参考/当前','证据','判定依据'], rows));
+}
 function renderRows() {
   if(!active)return;
   const subset=active.queue.filter(item=>(!$('area').value||item.area===$('area').value)&&(!$('state').value||item.state===$('state').value));
@@ -112,7 +126,7 @@ function render(report){
   active=report;ready=true;operatorKey='';
   $('issue').disabled=false;$('export').disabled=false;
   $('capacity').value=report.scenario.capacity;$('unavailable').value=report.scenario.unavailable[0]||'';
-  metrics();renderRows();renderModel();charts();
+  metrics();renderRows();renderModel();renderGates();charts();
   inspect(report.queue.some(row=>row.reference===selected)?selected:report.queue[0]?.reference);
 }
 function dirty(){ ready=false;$('issue').disabled=true;$('export').disabled=true;say('容量或分区已变更，请重算方案。'); }

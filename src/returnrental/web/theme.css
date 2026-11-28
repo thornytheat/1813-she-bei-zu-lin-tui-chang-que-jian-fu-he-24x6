@@ -52,6 +52,7 @@ input,select{border-radius:var(--radius);font-weight:500}
 summary{cursor:pointer}
 .details-table{width:100%;text-align:left;border-collapse:collapse}
 .details-table th,.details-table td{text-align:left;overflow-wrap:anywhere}
+.gate-heading{margin:14px 0 6px;font-size:0.92rem;font-weight:760;color:var(--accent)}
 footer{display:flex;justify-content:space-between}
 dialog{width:min(440px,92vw);color:var(--ink);background:var(--paper)}
 dialog::backdrop{background:#10202c88}
