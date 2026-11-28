@@ -1,0 +1,14 @@
+return_TITLE = '设备租赁退场缺件复核'
+return_ROLE = '设备租赁仓交接员'
+return_DOCUMENT = '退场清点单'
+return_OUTCOME = '附件缺件概率'
+return_UNIT = '概率'
+return_ACTION = '排入拆箱清点'
+return_HOLD = '冻结押金争议单'
+return_BASE_CAPACITY = 180
+return_CAPACITY_LABEL = '清点班组分钟'
+return_AREA_NAMES = ('灯光件', '摄影件', '工装件')
+return_BRIEF = '附件序列号和开封箱按退场单核对，押金争议与拆箱清点分别处理。'
+return_FIELDS = (('serial_gaps', '缺失序列号', '0', '13'), ('cases_open', '开封周转箱', '0', '16'), ('rental_days', '租期天数', '2', '45'), ('return_delta', '晚退小时', '0', '31'))
+return_ALGORITHM = 'isotonic'
+return_CLASSIFICATION = True
